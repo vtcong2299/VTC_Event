@@ -38,3 +38,9 @@ void OnCoinChanged(CoinChanged e) { }
 
 EventManager.Instance.Raise(new CoinChanged { Amount = 10 });
 ```
+
+- Listener ném exception không chặn listener khác: exception được ghi ra Console.
+- Gỡ hoặc thêm listener ngay trong lúc `Raise` đều an toàn; listener mới nhận từ lần `Raise` sau.
+- Quên `RemoveListener` trước khi object bị huỷ thì listener được tự gỡ kèm cảnh báo. Vẫn nên gỡ
+  trong `OnDisable`/`OnDestroy`.
+- Tắt Domain Reload thì bus được làm mới mỗi lần vào Play mode.

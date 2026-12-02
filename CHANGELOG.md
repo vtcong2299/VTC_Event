@@ -4,6 +4,22 @@ Tất cả thay đổi đáng chú ý của VTC Event được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/),
 đánh số theo [Semantic Versioning](https://semver.org/lang/vi/).
 
+## [1.1.0] - 2026-12-02
+
+### Changed
+- Một listener ném exception không còn chặn các listener sau: exception được ghi ra Console và
+  `Raise` chạy tiếp.
+- Gỡ hoặc thêm listener trong lúc `Raise` an toàn. Listener bị gỡ không được gọi nữa, listener mới
+  nhận từ lần `Raise` sau.
+- Listener thuộc object đã bị huỷ mà chưa `RemoveListener` được tự gỡ kèm cảnh báo.
+- `Raise(null)` ghi lỗi và bỏ qua thay vì ném `NullReferenceException`.
+
+### Fixed
+- Tắt Domain Reload (Enter Play Mode Options) thì listener của lần Play trước không còn sót lại.
+
+### Removed
+- `AddListener<T>()` không tham số, vốn chỉ ném `NotImplementedException`.
+
 ## [1.0.1] - 2026-12-02
 
 ### Fixed

@@ -1,143 +1,151 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace Vtcong.EventManager
 {
     /// <summary>
-    /// Event Manager manages publishing raised events to subscribing/listening classes.
+    /// Bus sự kiện toàn cục.
     ///
-    /// @example subscribe
-    ///     EventManager.Instance.AddListener<SomethingHappenedEvent>(OnSomethingHappened);
-    ///
-    /// @example unsubscribe
-    ///     EventManager.Instance.RemoveListener<SomethingHappenedEvent>(OnSomethingHappened);
-    ///
-    /// @example publish an event
+    ///     EventManager.Instance.AddListener&lt;SomethingHappenedEvent&gt;(OnSomethingHappened);
+    ///     EventManager.Instance.RemoveListener&lt;SomethingHappenedEvent&gt;(OnSomethingHappened);
     ///     EventManager.Instance.Raise(new SomethingHappenedEvent());
-    ///
-    /// This class is a minor variation on <http://www.willrmiller.com/?p=87>
     /// </summary>
     public class EventManager
     {
-        public static EventManager Instance
-        {
-            get
-            {
-                if (instance == null)
-                {
-                    instance = new EventManager();
-                }
-
-                return instance;
-            }
-        }
-
-        private static EventManager instance = null;
-
         public delegate void EventDelegate<T>(T e) where T : GameEvent;
 
-        private delegate void EventDelegate(GameEvent e);
+        private sealed class Listener
+        {
+            public Delegate Source;
+            public Action<GameEvent> Invoke;
+        }
 
-        /// <summary>
-        /// The actual delegate, there is one delegate per unique event. Each
-        /// delegate has multiple invocation list items.
-        /// </summary>
-        private Dictionary<System.Type, EventDelegate> delegates = new Dictionary<System.Type, EventDelegate>();
+        private static EventManager instance;
 
-        /// <summary>
-        /// Lookups only, there is one delegate lookup per listener
-        /// </summary>
-        private Dictionary<System.Delegate, EventDelegate> delegateLookup =
-            new Dictionary<System.Delegate, EventDelegate>();
+        public static EventManager Instance => instance ??= new EventManager();
 
-        /// <summary>
-        /// Add the delegate.
-        /// </summary>
+        // tắt Domain Reload thì static không tự reset: listener của lần Play trước sẽ trỏ vào object đã huỷ
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => instance = null;
+
+        private readonly Dictionary<Type, List<Listener>> listeners = new Dictionary<Type, List<Listener>>();
+        private readonly Dictionary<Delegate, Listener> lookup = new Dictionary<Delegate, Listener>();
+        private readonly HashSet<List<Listener>> dirty = new HashSet<List<Listener>>();
+        private int raiseDepth;
+
+        /// <summary>Số listener đang đăng ký.</summary>
+        public int DelegateLookupCount => lookup.Count;
+
+        /// <summary>Đăng ký listener. Đăng ký trùng thì bỏ qua.</summary>
         public void AddListener<T>(EventDelegate<T> del) where T : GameEvent
         {
-            if (delegateLookup.ContainsKey(del))
+            if (del == null || lookup.ContainsKey(del)) return;
+
+            var listener = new Listener { Source = del, Invoke = e => del((T)e) };
+            lookup[del] = listener;
+            if (!listeners.TryGetValue(typeof(T), out var list))
             {
+                list = new List<Listener>();
+                listeners[typeof(T)] = list;
+            }
+            list.Add(listener);
+        }
+
+        /// <summary>Gỡ listener. Gọi nhiều lần hoặc gọi khi chưa đăng ký đều an toàn, kể cả trong lúc Raise.</summary>
+        public void RemoveListener<T>(EventDelegate<T> del) where T : GameEvent
+        {
+            if (del == null || !lookup.TryGetValue(del, out var listener)) return;
+            lookup.Remove(del);
+            if (listeners.TryGetValue(typeof(T), out var list)) Detach(list, listener);
+        }
+
+        /// <summary>Gỡ toàn bộ listener của mọi kiểu sự kiện.</summary>
+        public void RemoveAllListener()
+        {
+            lookup.Clear();
+            if (raiseDepth == 0)
+            {
+                listeners.Clear();
                 return;
             }
 
-            // Create a new non-generic delegate which calls our generic one.  This
-            // is the delegate we actually invoke.
-            EventDelegate internalDelegate = (e) => del((T)e);
-            delegateLookup[del] = internalDelegate;
-
-            EventDelegate tempDel;
-            if (delegates.TryGetValue(typeof(T), out tempDel))
+            foreach (var list in listeners.Values)
             {
-                delegates[typeof(T)] = tempDel += internalDelegate;
-            }
-            else
-            {
-                delegates[typeof(T)] = internalDelegate;
+                for (var i = 0; i < list.Count; i++) list[i] = null;
+                dirty.Add(list);
             }
         }
 
         /// <summary>
-        /// Remove the delegate. Can be called multiple times on same delegate.
-        /// </summary>
-        public void RemoveListener<T>(EventDelegate<T> del) where T : GameEvent
-        {
-            EventDelegate internalDelegate;
-            if (delegateLookup.TryGetValue(del, out internalDelegate))
-            {
-                EventDelegate tempDel;
-                if (delegates.TryGetValue(typeof(T), out tempDel))
-                {
-                    tempDel -= internalDelegate;
-                    if (tempDel == null)
-                    {
-                        delegates.Remove(typeof(T));
-                    }
-                    else
-                    {
-                        delegates[typeof(T)] = tempDel;
-                    }
-                }
-
-                delegateLookup.Remove(del);
-            }
-        }
-
-        /// <summary>
-        /// Remove all the delegate. Can be called multiple times on same delegate.
-        /// </summary>
-        public void RemoveAllListener()
-        {
-            if (delegates != null)
-            {
-                delegates.Clear();
-            }
-            if (delegateLookup != null)
-            {
-                delegateLookup.Clear();
-            }
-        }
-        /// <summary>
-        /// The count of delegate lookups. The delegate lookups will increase by
-        /// one for each unique AddListener. Useful for debugging and not much else.
-        /// </summary>
-        public int DelegateLookupCount
-        {
-            get { return delegateLookup.Count; }
-        }
-        /// <summary>
-        /// Raise the event to all the listeners
+        /// Gọi mọi listener đăng ký đúng kiểu <c>e.GetType()</c>. Listener ném exception không chặn các listener
+        /// sau; listener thuộc object đã bị huỷ được tự gỡ. Listener thêm vào trong lúc Raise chỉ nhận từ lần Raise sau.
         /// </summary>
         public void Raise(GameEvent e)
         {
-            EventDelegate del;
-            if (delegates.TryGetValue(e.GetType(), out del))
+            if (e == null)
             {
-                del.Invoke(e);
+                Debug.LogError("[EventManager] Raise(null): bỏ qua.");
+                return;
+            }
+
+            if (!listeners.TryGetValue(e.GetType(), out var list)) return;
+
+            raiseDepth++;
+            try
+            {
+                var count = list.Count;
+                for (var i = 0; i < count; i++)
+                {
+                    var listener = list[i];
+                    if (listener == null) continue;
+
+                    if (listener.Source.Target is UnityEngine.Object owner && owner == null)
+                    {
+                        Debug.LogWarning($"[EventManager] Listener {listener.Source.Method.Name} của {e.GetType().Name} thuộc object đã bị huỷ mà chưa RemoveListener, đã tự gỡ.");
+                        lookup.Remove(listener.Source);
+                        Detach(list, listener);
+                        continue;
+                    }
+
+                    try
+                    {
+                        listener.Invoke(e);
+                    }
+                    catch (Exception exception)
+                    {
+                        Debug.LogException(exception);
+                    }
+                }
+            }
+            finally
+            {
+                if (--raiseDepth == 0) Compact();
             }
         }
-        public void AddListener<T>()
+
+        private void Detach(List<Listener> list, Listener listener)
         {
-            throw new NotImplementedException();
+            var index = list.IndexOf(listener);
+            if (index < 0) return;
+
+            // đang Raise thì chỉ đánh dấu null để không làm lệch vòng lặp, dọn sau khi Raise xong
+            if (raiseDepth > 0)
+            {
+                list[index] = null;
+                dirty.Add(list);
+            }
+            else
+            {
+                list.RemoveAt(index);
+            }
+        }
+
+        private void Compact()
+        {
+            if (dirty.Count == 0) return;
+            foreach (var list in dirty) list.RemoveAll(l => l == null);
+            dirty.Clear();
         }
     }
 }

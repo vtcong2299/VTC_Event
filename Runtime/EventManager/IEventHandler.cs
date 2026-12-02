@@ -1,28 +1,15 @@
 namespace Vtcong.EventManager
 {
     /// <summary>
-    ///  Interface for event handlers
+    /// Quy ước cho class nghe sự kiện: đăng ký trong SubscribeEvents, gỡ trong UnsubscribeEvents.
+    ///
+    ///     public void SubscribeEvents() => EventManager.Instance.AddListener&lt;MoveResolvedEvent&gt;(OnMoveResolved);
+    ///     public void UnsubscribeEvents() => EventManager.Instance.RemoveListener&lt;MoveResolvedEvent&gt;(OnMoveResolved);
     /// </summary>
     public interface IEventHandler
     {
-        /// <summary>
-        /// Subscribe to events
-        ///
-        /// @example
-        ///   Events.AddListener<MoveResolvedEvent>(OnMoveResolved);
-        ///     or
-        ///   EventManager.OnSetRule += OnSetRule;
-        /// </summary>
         void SubscribeEvents();
 
-        /// <summary>
-        /// Unsubscribe from events
-        ///
-        /// @example
-        ///   Events.RemoveListener<MoveResolvedEvent>(OnMoveResolved);
-        ///     or
-        ///   EventManager.OnSetRule -= OnSetRule;
-        /// </summary>
         void UnsubscribeEvents();
     }
 }
